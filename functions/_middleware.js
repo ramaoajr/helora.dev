@@ -1,15 +1,12 @@
 /**
  * Cloudflare Pages middleware — MAINTENANCE MODE.
  *
- * While MAINTENANCE is true, every page request on the production hosts gets
- * a 503 maintenance page. 503 + Retry-After tells search engines the outage is
- * temporary, so the indexed pages are kept.
+ * While MAINTENANCE is true, EVERY request, on every host (production and
+ * *.pages.dev previews), gets a 503. Pages get the maintenance page; /api/*
+ * gets a JSON 503. The only files still served are the three the maintenance
+ * page itself uses: the logo, the favicon and the fonts.
  *
- * Still served normally:
- *  - preview deployments (*.pages.dev), so the real site can be checked there;
- *  - /api/* (the opt-out endpoint must keep working);
- *  - the privacy pages, which hold the unsubscribe form;
- *  - static assets (JS/CSS bundles, fonts, images, robots, sitemap).
+ * 503 + Retry-After tells search engines the outage is temporary.
  *
  * TO TURN IT OFF: set MAINTENANCE to false (or delete this file) and restore
  * `public/_routes.json` to include only "/api/*".
@@ -17,15 +14,7 @@
 
 const MAINTENANCE = true;
 
-const PRODUCTION_HOSTS = new Set(['helora.dev', 'www.helora.dev']);
-
-const ALWAYS_ALLOWED = [
-  /^\/api\//,
-  /^\/assets\//,
-  /^\/fonts\//,
-  /^\/(privacidade|privacy)(\.html)?\/?$/,
-  /\.(js|css|png|jpg|jpeg|svg|ico|webp|woff2?|txt|xml|json|map)$/i,
-];
+const MAINTENANCE_PAGE_FILES = [/^\/fonts\//, /^\/logo-header\.png$/, /^\/favicon\.ico$/];
 
 const PAGE = `<!doctype html>
 <html lang="pt-BR">
@@ -75,15 +64,20 @@ export async function onRequest(context) {
 
   const url = new URL(context.request.url);
 
-  if (!PRODUCTION_HOSTS.has(url.hostname)) return context.next();
-  if (ALWAYS_ALLOWED.some((rule) => rule.test(url.pathname))) return context.next();
+  if (MAINTENANCE_PAGE_FILES.some((rule) => rule.test(url.pathname))) return context.next();
 
-  return new Response(context.request.method === 'HEAD' ? null : PAGE, {
+  const isHead = context.request.method === 'HEAD';
+  const headers = { 'Retry-After': '86400', 'Cache-Control': 'no-store' };
+
+  if (url.pathname.startsWith('/api/')) {
+    return new Response(isHead ? null : JSON.stringify({ ok: false, error: 'maintenance' }), {
+      status: 503,
+      headers: { ...headers, 'Content-Type': 'application/json; charset=utf-8' },
+    });
+  }
+
+  return new Response(isHead ? null : PAGE, {
     status: 503,
-    headers: {
-      'Content-Type': 'text/html; charset=utf-8',
-      'Retry-After': '86400',
-      'Cache-Control': 'no-store',
-    },
+    headers: { ...headers, 'Content-Type': 'text/html; charset=utf-8' },
   });
 }
